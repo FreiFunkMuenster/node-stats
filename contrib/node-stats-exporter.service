@@ -1,0 +1,20 @@
+[Unit]
+Description=Prometheus exporter for Freifunk node statistics (Yanic raw.json)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Adjust paths: checkout in /opt/node-stats, venv in /opt/node-stats/venv
+WorkingDirectory=/opt/node-stats
+ExecStart=/opt/node-stats/venv/bin/python -m node_stats_exporter \
+    --source /var/lib/yanic/raw.json \
+    --config /opt/node-stats/config.json
+Restart=on-failure
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

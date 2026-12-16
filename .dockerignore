@@ -1,0 +1,4 @@
+*
+!requirements.txt
+!node_stats_exporter/
+**/__pycache__

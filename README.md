@@ -52,3 +52,38 @@ optional arguments:
 	]
 }
 ```
+
+## Prometheus exporter
+
+`node_stats_exporter` serves the same statistics as `/metrics` for Prometheus. It reads a
+[Yanic](https://codeberg.org/FreifunkBremen/yanic) `raw.json` (output type `raw`) from a file or
+an http(s) URL on scrape (cached for `--cache-seconds`).
+
+```text
+pip install -r requirements.txt
+python -m node_stats_exporter --source /var/lib/yanic/raw.json --config ./config.json
+python -m node_stats_exporter --source ./raw.json --once   # print metrics once and exit
+```
+
+All options can also be set via `NODE_STATS_*` environment variables (see `--help`). Default
+port is `9859`. A container image can be built with the `Dockerfile`, a systemd unit is in
+`contrib/`.
+
+Differences to the Graphite script:
+
+- Online/offline is taken from Yanic's `online` field (Yanic option `nodes.offline_after`);
+  `offline_last_seen_s` and `graphite_target` in `config.json` are ignored.
+- Averages are exported as `_sum` and `_count`, e.g.
+  `freifunk_domain_uptime_seconds_sum / freifunk_domain_uptime_seconds_count`.
+- Traffic is exported as counters (`freifunk_node_traffic_bytes_total`), use `rate()`.
+- Node IDs that count as infrastructure can be set with `infrastructure_prefixes` in
+  `config.json` (default `["02caffee", "deadbeef"]`), because Yanic drops `node_type`.
+- Advanced statistics are enabled by `adv_node_stats` in `config.json` or by
+  `custom_fields.advanced-stats` (`true`/`"true"`/`"1"`). Yanic drops the
+  `nodeinfo.advanced-stats` field, so it has to be configured as a custom field in Yanic.
+- A broken node is skipped (`freifunk_exporter_source_nodes{result="failed"}`) instead of
+  aborting the whole run.
+
+Useful for alerting: `freifunk_exporter_source_up` and `time() - freifunk_source_updated_timestamp_seconds`.
+
+Run the tests with `pip install -r requirements-dev.txt && python -m pytest`.

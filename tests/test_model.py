@@ -1,0 +1,166 @@
+import pytest
+
+from node_stats_exporter.model import Settings, build_snapshot, parse_flag, parse_yanic_time
+
+from .helpers import GATEWAY_MAC, batadv, make_node, raw
+
+NODE_MAC = "aa:aa:aa:aa:aa:01"
+
+
+def gateway_node():
+    return make_node("020000000001", GATEWAY_MAC, gateway=None)
+
+
+def test_yanic_document_with_nulls_is_processed():
+    snapshot = build_snapshot(raw(make_node("aaaaaaaaaa01", NODE_MAC), gateway_node()), Settings())
+    domain = snapshot.domains["dom1"]
+    assert snapshot.nodes_failed == 0
+    assert domain.nodes_all == 2
+    assert domain.nodes_online == 2
+    assert domain.clients["total"] == 6
+    assert domain.firmware_release["5.0.0"] == 2
+    assert domain.autoupdater_branch["stable"] == 2
+    assert domain.hardware_model["TP-Link TL-WR841N/ND v9"] == 2
+    assert domain.batadv_version["2023.3"] == 2
+    assert domain.gateway_nodes["020000000001"] == 1
+    assert domain.gateway_clients["020000000001"] == 3
+    assert domain.nodes_with_uplink == 1
+    assert domain.nodes_with_contact == 0  # owner is null
+
+
+def test_online_state_comes_from_yanic_not_from_lastseen():
+    # lastseen/timezones are irrelevant: Yanic's own online flag decides.
+    offline = make_node("aaaaaaaaaa02", "aa:aa:aa:aa:aa:02", online=False)
+    snapshot = build_snapshot(raw(make_node("aaaaaaaaaa01", NODE_MAC), offline), Settings())
+    domain = snapshot.domains["dom1"]
+    assert domain.nodes_all == 2
+    assert domain.nodes_online == 1
+    assert "aaaaaaaaaa02" not in snapshot.nodes
+
+
+def test_updated_at_keeps_timezone_offset():
+    assert parse_yanic_time("2026-12-16T10:00:00+0100").timestamp() == \
+        parse_yanic_time("2026-12-16T09:00:00+0000").timestamp()
+    snapshot = build_snapshot(raw(updated_at="2026-12-16T10:00:00+0100"), Settings())
+    assert snapshot.updated_at == 1797411600.0
+
+
+def test_gateway_tq_is_collected():
+    node = make_node("aaaaaaaaaa01", NODE_MAC, neighbours=batadv(NODE_MAC, {GATEWAY_MAC: 200}))
+    snapshot = build_snapshot(raw(node, gateway_node()), Settings())
+    tq = snapshot.domains["dom1"].sums["gateway_uplink_tq"]
+    assert (tq.sum, tq.count) == (200, 1)
+
+
+def test_nexthop_tq_and_mesh_only():
+    hop_mac = "bb:bb:bb:bb:bb:01"
+    node = make_node("aaaaaaaaaa01", NODE_MAC, nexthop=hop_mac,
+                     neighbours=batadv(NODE_MAC, {hop_mac: 150}))
+    snapshot = build_snapshot(raw(node, make_node("bbbbbbbbbb01", hop_mac)), Settings())
+    domain = snapshot.domains["dom1"]
+    assert domain.nodes_mesh_only == 1
+    assert (domain.sums["gateway_nexthop_tq"].sum, domain.sums["gateway_nexthop_tq"].count) == (150, 1)
+
+
+@pytest.mark.parametrize("value,expected", [
+    (True, True), ("true", True), ("True", True), ("1", True), (1, True),
+    (False, False), ("false", False), ("0", False), ("yes", False), (None, False), ({}, False), (2, False),
+])
+def test_parse_flag(value, expected):
+    assert parse_flag(value) is expected
+
+
+def test_advanced_stats_opt_in_via_custom_fields():
+    opted_in = make_node("aaaaaaaaaa01", NODE_MAC, advanced="true",
+                         neighbours=batadv(NODE_MAC, {GATEWAY_MAC: 200, "ff:ff:ff:ff:ff:ff": 10}))
+    not_opted_in = make_node("aaaaaaaaaa02", "aa:aa:aa:aa:aa:02", advanced="false")
+    snapshot = build_snapshot(raw(opted_in, not_opted_in, gateway_node()), Settings())
+
+    node = snapshot.nodes["aaaaaaaaaa01"]
+    assert node.advanced
+    assert node.memory["total"] == 60000
+    assert node.traffic == {"tx": {"bytes": 10, "packets": 1}, "rx": {"bytes": 20, "packets": 2},
+                            "forward": {"bytes": 30}}
+    assert [(l.interface, l.neighbour, l.tq, l.role) for l in node.links] == \
+        [("wireless_1", "020000000001", 200, "gateway")]
+    assert node.unknown_neighbours == {"wireless_1": 1}
+
+    other = snapshot.nodes["aaaaaaaaaa02"]
+    assert not other.advanced
+    assert other.clients["total"] == 3  # client counts are exported for every online node
+    assert other.memory == {} and other.traffic == {}
+
+
+def test_advanced_stats_via_config_list():
+    settings = Settings.from_config({"adv_node_stats": ["AAAAAAAAAA01", "Ein Satz statt einer ID"]})
+    snapshot = build_snapshot(raw(make_node("aaaaaaaaaa01", NODE_MAC)), settings)
+    assert snapshot.nodes["aaaaaaaaaa01"].advanced
+
+
+def test_infrastructure_nodes_not_counted_online_but_advanced_possible():
+    infra = make_node("deadbeef0001", "de:ad:be:ef:00:01", advanced=True)
+    snapshot = build_snapshot(raw(infra), Settings())
+    domain = snapshot.domains["dom1"]
+    assert domain.nodes_all == 1
+    assert domain.nodes_online == 0
+    assert domain.clients == {}
+    node = snapshot.nodes["deadbeef0001"]
+    assert node.advanced and node.clients == {}
+
+
+def test_domain_fallbacks():
+    node = make_node("aaaaaaaaaa01", NODE_MAC)
+    node["nodeinfo"]["system"] = {"site_code": "ffms"}
+    other = make_node("aaaaaaaaaa02", "aa:aa:aa:aa:aa:02")
+    other["nodeinfo"]["system"] = {}
+    snapshot = build_snapshot(raw(node, other), Settings())
+    assert set(snapshot.domains) == {"ffms", "default_site"}
+
+
+def test_node_without_nodeinfo_is_skipped():
+    node = make_node("aaaaaaaaaa01", NODE_MAC)
+    node["nodeinfo"] = None
+    snapshot = build_snapshot(raw(node), Settings())
+    assert snapshot.nodes_skipped == 1
+    assert snapshot.domains == {}
+
+
+def test_null_statistics_and_neighbours():
+    node = make_node("aaaaaaaaaa01", NODE_MAC, advanced=True)
+    node["statistics"] = None
+    node["neighbours"] = None
+    snapshot = build_snapshot(raw(node), Settings())
+    assert snapshot.nodes_failed == 0
+    assert snapshot.domains["dom1"].nodes_online == 1
+
+
+def test_broken_node_does_not_affect_others(monkeypatch):
+    import node_stats_exporter.model as model
+
+    original = model._aggregate_domain
+
+    def explode(domain, node_stats, *args):
+        if node_stats.node_id == "aaaaaaaaaa02":
+            domain.nodes_online = 1  # partial update must be discarded
+            raise RuntimeError("boom")
+        return original(domain, node_stats, *args)
+
+    monkeypatch.setattr(model, "_aggregate_domain", explode)
+    snapshot = build_snapshot(raw(make_node("aaaaaaaaaa01", NODE_MAC),
+                                  make_node("aaaaaaaaaa02", "aa:aa:aa:aa:aa:02")), Settings())
+    assert snapshot.nodes_failed == 1
+    assert snapshot.domains["dom1"].nodes_all == 1
+    assert snapshot.domains["dom1"].nodes_online == 1
+
+
+def test_wrong_types_from_nodes_are_ignored():
+    node = make_node("aaaaaaaaaa01", NODE_MAC, advanced=True)
+    node["statistics"]["clients"] = {"total": "lots", "wifi": 2}
+    node["statistics"]["memory"] = "much"
+    node["statistics"]["traffic"] = {"rx": {"bytes": "x"}}
+    node["nodeinfo"]["hardware"] = None
+    node["nodeinfo"]["software"]["firmware"] = {"release": ["5.0.0"]}
+    snapshot = build_snapshot(raw(node), Settings())
+    assert snapshot.nodes_failed == 0
+    assert snapshot.nodes["aaaaaaaaaa01"].clients == {"wifi": 2}
+    assert snapshot.domains["dom1"].firmware_release == {}
