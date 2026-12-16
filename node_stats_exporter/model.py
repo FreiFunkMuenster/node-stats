@@ -154,6 +154,8 @@ class NodeStats:
 class Snapshot:
     domains: Dict[str, DomainStats] = field(default_factory=lambda: defaultdict(DomainStats))
     nodes: Dict[str, NodeStats] = field(default_factory=dict)
+    # selected gateway (batman-adv MAC without colons) -> its node ID ("" if not in the raw.json)
+    gateway_node_ids: Dict[str, str] = field(default_factory=dict)
     nodes_seen: int = 0
     nodes_skipped: int = 0
     nodes_failed: int = 0
@@ -250,6 +252,7 @@ def _process_node(node_id: str, node: dict, snapshot: Snapshot,
     domain = DomainStats()
     domain.nodes_all = 1
     node_stats = NodeStats(node_id=node_id, domain=domain_name)
+    gateway_node_ids: Dict[str, str] = {}
     emit_node = False
 
     if online:
@@ -262,6 +265,9 @@ def _process_node(node_id: str, node: dict, snapshot: Snapshot,
         if not is_infrastructure:
             emit_node = True
             _aggregate_domain(domain, node_stats, nodeinfo, stats, batadv, gateway_id, nexthop_id)
+            if gateway_id:
+                gateway_node = interfaces.get(gateway)
+                gateway_node_ids[gateway_id] = gateway_node[0] if gateway_node else ""
 
         if _is_advanced(node_id, node, settings):
             emit_node = True
@@ -269,6 +275,7 @@ def _process_node(node_id: str, node: dict, snapshot: Snapshot,
             _collect_advanced(node_stats, stats, batadv, interfaces, gateway_id, nexthop_id)
 
     _merge_domain(snapshot.domains[domain_name], domain)
+    snapshot.gateway_node_ids.update(gateway_node_ids)
     if emit_node:
         snapshot.nodes[node_id] = node_stats
 

@@ -82,14 +82,23 @@ def _domain_metrics(snapshot) -> Iterator[Metric]:
                                         "Online nodes with enabled autoupdater by branch."),
         "nodes_by_model": ("hardware_model", "model", "Online nodes by hardware model."),
         "nodes_by_batadv_version": ("batadv_version", "version", "Online nodes by batman-adv version."),
-        "gateway_nodes": ("gateway_nodes", "gateway", "Online nodes by selected gateway (MAC without colons)."),
-        "gateway_clients": ("gateway_clients", "gateway", "Clients behind nodes by selected gateway."),
     }
     for metric, (attr, label, doc) in by_label.items():
         family = GaugeMetricFamily(f"{PREFIX}_domain_{metric}", doc, labels=["domain", label])
         for name, domain in domains:
             for key, value in sorted(getattr(domain, attr).items()):
                 family.add_metric([name, key], value)
+        yield family
+
+    gateway_doc = (" gateway = batman-adv MAC without colons, gateway_node_id = node ID of that gateway "
+                   "(empty if unknown).")
+    for attr, doc in (("gateway_nodes", "Online nodes by selected gateway."),
+                      ("gateway_clients", "Clients behind nodes by selected gateway.")):
+        family = GaugeMetricFamily(f"{PREFIX}_domain_{attr}", doc + gateway_doc,
+                                   labels=["domain", "gateway", "gateway_node_id"])
+        for name, domain in domains:
+            for key, value in sorted(getattr(domain, attr).items()):
+                family.add_metric([name, key, snapshot.gateway_node_ids.get(key, "")], value)
         yield family
 
     # Sums and counts instead of averages: avg = sum / count in PromQL.

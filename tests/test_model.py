@@ -146,6 +146,13 @@ def test_per_node_clients_without_wifi_sum():
     assert snapshot.domains["dom1"].clients["wifi"] == 3
 
 
+def test_gateway_mac_is_mapped_to_node_id():
+    gateway_vm = make_node("f2beef000001", GATEWAY_MAC, gateway=None)
+    unknown_gw = make_node("aaaaaaaaaa02", "aa:aa:aa:aa:aa:02", gateway="02:ca:ff:ee:99:99")
+    snapshot = build_snapshot(raw(make_node("aaaaaaaaaa01", NODE_MAC), unknown_gw, gateway_vm), Settings())
+    assert snapshot.gateway_node_ids == {"020000000001": "f2beef000001", "02caffee9999": ""}
+
+
 def test_domain_fallbacks():
     node = make_node("aaaaaaaaaa01", NODE_MAC)
     node["nodeinfo"]["system"] = {"site_code": "ffms"}

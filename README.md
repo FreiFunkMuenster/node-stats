@@ -79,6 +79,8 @@ Differences to the Graphite script:
   zero values).
 - Per node, the client type `wifi` is not exported because it always equals `wifi24 + wifi5`
   (per domain all types are exported).
+- `freifunk_domain_gateway_nodes` / `_clients` carry the gateway's batman-adv MAC (`gateway`) and
+  its node ID (`gateway_node_id`, empty if unknown), matching `neighbour_node_id` in link metrics.
 - Traffic is exported as counters (`freifunk_node_traffic_bytes_total`), use `rate()`.
 - Node IDs that count as infrastructure can be set with `infrastructure_prefixes` in
   `config.json` (default `["02caffee", "deadbeef"]`), because Yanic drops `node_type`.

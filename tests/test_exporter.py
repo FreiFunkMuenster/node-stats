@@ -54,6 +54,14 @@ def test_metrics_output(tmp_path):
                    for name, labels in samples)
 
 
+def test_gateway_node_id_label(tmp_path):
+    gateway_vm = make_node("f2beef000001", GATEWAY_MAC, gateway=None)
+    _, samples = scrape(tmp_path, raw(make_node("aaaaaaaaaa01", NODE_MAC), gateway_vm))
+    labels = (("domain", "dom1"), ("gateway", "020000000001"), ("gateway_node_id", "f2beef000001"))
+    assert samples[("freifunk_domain_gateway_nodes", labels)] == 1
+    assert samples[("freifunk_domain_gateway_clients", labels)] == 3
+
+
 def test_source_failure_reports_down(tmp_path):
     registry = CollectorRegistry()
     registry.register(NodeStatsCollector(SnapshotCache(str(tmp_path / "missing.json"), Settings())))
