@@ -20,6 +20,10 @@ DEFAULT_INFRASTRUCTURE_PREFIXES = ("02caffee", "deadbeef")
 TRAFFIC_KINDS = ("rx", "tx", "forward", "mgmt_rx", "mgmt_tx")
 TRAFFIC_FIELDS = ("bytes", "packets", "dropped")
 YANIC_TIME_FORMAT = "%Y-%m-%dT%H:%M:%S%z"
+# Yanic tags these with omitempty, so a value of 0 is missing from the JSON.
+ZERO_WHEN_OMITTED = ("loadavg", "idletime", "rootfs_usage")
+# Not exported per node: "wifi" is always wifi24 + wifi5 (still exported per domain).
+PER_NODE_CLIENT_TYPES_EXCLUDED = frozenset({"wifi"})
 
 
 # --------------------------------------------------------------------------
@@ -58,6 +62,14 @@ def parse_flag(value: Any) -> bool:
     if isinstance(value, str):
         return value.strip().lower() in ("true", "1")
     return False
+
+
+def stat_value(stats: dict, key: str) -> Optional[float]:
+    """Numeric statistics value; omitted zero-able values count as 0 if statistics exist."""
+    value = _num(stats.get(key))
+    if value is None and stats and key in ZERO_WHEN_OMITTED:
+        return 0.0
+    return value
 
 
 def parse_yanic_time(value: Any) -> Optional[datetime.datetime]:
@@ -274,7 +286,7 @@ def _aggregate_domain(domain: DomainStats, node_stats: NodeStats, nodeinfo: dict
         domain.nodes_with_contact = 1
 
     for key in ("uptime", "idletime", "loadavg"):
-        value = _num(stats.get(key))
+        value = stat_value(stats, key)
         if value is not None:
             domain.sums[key].add(value)
 
@@ -297,7 +309,8 @@ def _aggregate_domain(domain: DomainStats, node_stats: NodeStats, nodeinfo: dict
             count = _num(count)
             if count is not None:
                 domain.clients[client_type] += count
-                node_stats.clients[client_type] = count
+                if client_type not in PER_NODE_CLIENT_TYPES_EXCLUDED:
+                    node_stats.clients[client_type] = count
     elif _num(clients) is not None:
         domain.clients["total"] += clients
         node_stats.clients["total"] = clients
@@ -340,7 +353,7 @@ def _is_advanced(node_id: str, node: dict, settings: Settings) -> bool:
 def _collect_advanced(node_stats: NodeStats, stats: dict, batadv: dict, interfaces: InterfaceMap,
                       gateway_id: Optional[str], nexthop_id: Optional[str]) -> None:
     for key in ("rootfs_usage", "uptime", "idletime", "loadavg"):
-        setattr(node_stats, key, _num(stats.get(key)))
+        setattr(node_stats, key, stat_value(stats, key))
 
     for key, value in _dict(stats.get("memory")).items():
         value = _num(value)

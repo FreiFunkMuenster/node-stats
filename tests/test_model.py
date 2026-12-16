@@ -108,6 +108,44 @@ def test_infrastructure_nodes_not_counted_online_but_advanced_possible():
     assert node.advanced and node.clients == {}
 
 
+def test_infrastructure_prefixes_from_config():
+    settings = Settings.from_config({"infrastructure_prefixes": ["02caffee", "deadbeef", "f2beef"]})
+    gateway_vm = make_node("f2beef000102", "f2:be:ef:00:01:02", clients_total=0)
+    snapshot = build_snapshot(raw(gateway_vm, make_node("aaaaaaaaaa01", NODE_MAC)), settings)
+    domain = snapshot.domains["dom1"]
+    assert domain.nodes_all == 2
+    assert domain.nodes_online == 1
+    assert domain.hardware_model["TP-Link TL-WR841N/ND v9"] == 1
+    assert "f2beef000102" not in snapshot.nodes
+
+
+def test_values_omitted_by_yanic_count_as_zero():
+    node = make_node("aaaaaaaaaa01", NODE_MAC, advanced=True)
+    for key in ("loadavg", "idletime", "rootfs_usage"):
+        del node["statistics"][key]  # Yanic: omitempty drops 0.0
+    other = make_node("aaaaaaaaaa02", "aa:aa:aa:aa:aa:02")
+    snapshot = build_snapshot(raw(node, other), Settings())
+    load = snapshot.domains["dom1"].sums["loadavg"]
+    assert (load.sum, load.count) == (0.25, 2)
+    stats = snapshot.nodes["aaaaaaaaaa01"]
+    assert (stats.loadavg, stats.idletime, stats.rootfs_usage) == (0.0, 0.0, 0.0)
+    assert stats.uptime == 1000.0
+
+
+def test_missing_statistics_do_not_become_zero():
+    node = make_node("aaaaaaaaaa01", NODE_MAC, advanced=True)
+    node["statistics"] = None
+    snapshot = build_snapshot(raw(node), Settings())
+    assert snapshot.domains["dom1"].sums.get("loadavg") is None
+    assert snapshot.nodes["aaaaaaaaaa01"].loadavg is None
+
+
+def test_per_node_clients_without_wifi_sum():
+    snapshot = build_snapshot(raw(make_node("aaaaaaaaaa01", NODE_MAC)), Settings())
+    assert set(snapshot.nodes["aaaaaaaaaa01"].clients) == {"total", "wifi24", "wifi5", "owe", "owe24", "owe5"}
+    assert snapshot.domains["dom1"].clients["wifi"] == 3
+
+
 def test_domain_fallbacks():
     node = make_node("aaaaaaaaaa01", NODE_MAC)
     node["nodeinfo"]["system"] = {"site_code": "ffms"}
@@ -155,12 +193,12 @@ def test_broken_node_does_not_affect_others(monkeypatch):
 
 def test_wrong_types_from_nodes_are_ignored():
     node = make_node("aaaaaaaaaa01", NODE_MAC, advanced=True)
-    node["statistics"]["clients"] = {"total": "lots", "wifi": 2}
+    node["statistics"]["clients"] = {"total": "lots", "wifi24": 2}
     node["statistics"]["memory"] = "much"
     node["statistics"]["traffic"] = {"rx": {"bytes": "x"}}
     node["nodeinfo"]["hardware"] = None
     node["nodeinfo"]["software"]["firmware"] = {"release": ["5.0.0"]}
     snapshot = build_snapshot(raw(node), Settings())
     assert snapshot.nodes_failed == 0
-    assert snapshot.nodes["aaaaaaaaaa01"].clients == {"wifi": 2}
+    assert snapshot.nodes["aaaaaaaaaa01"].clients == {"wifi24": 2}
     assert snapshot.domains["dom1"].firmware_release == {}

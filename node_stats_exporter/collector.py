@@ -116,7 +116,7 @@ def _node_metrics(snapshot) -> Iterator[Metric]:
     nodes = sorted(snapshot.nodes.values(), key=lambda n: n.node_id)
     advanced = [n for n in nodes if n.advanced]
 
-    clients = GaugeMetricFamily(f"{PREFIX}_node_clients", "Clients per online node by type.",
+    clients = GaugeMetricFamily(f"{PREFIX}_node_clients", "Clients per online node by type (without 'wifi' = wifi24 + wifi5).",
                                 labels=["node_id", "domain", "type"])
     for node in nodes:
         for client_type, value in sorted(node.clients.items()):

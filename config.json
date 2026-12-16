@@ -4,6 +4,7 @@
 		"server" : "stats.ffmsl.de",
 		"port" : 2003
 	},
+	"infrastructure_prefixes" : ["02caffee", "deadbeef", "f2beef"],
 	"adv_node_stats" : [
 		"0019995023f1",
 		"001999686828",

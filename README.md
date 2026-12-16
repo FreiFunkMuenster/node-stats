@@ -75,6 +75,10 @@ Differences to the Graphite script:
   `offline_last_seen_s` and `graphite_target` in `config.json` are ignored.
 - Averages are exported as `_sum` and `_count`, e.g.
   `freifunk_domain_uptime_seconds_sum / freifunk_domain_uptime_seconds_count`.
+- `loadavg`, `idletime` and `rootfs_usage` missing from Yanic's output count as 0 (Yanic omits
+  zero values).
+- Per node, the client type `wifi` is not exported because it always equals `wifi24 + wifi5`
+  (per domain all types are exported).
 - Traffic is exported as counters (`freifunk_node_traffic_bytes_total`), use `rate()`.
 - Node IDs that count as infrastructure can be set with `infrastructure_prefixes` in
   `config.json` (default `["02caffee", "deadbeef"]`), because Yanic drops `node_type`.
