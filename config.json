@@ -1,11 +1,10 @@
 {
-	"offline_last_seen_s" : 600,
-	"graphite_target" : {
-		"server" : "stats.ffmsl.de",
-		"port" : 2003
-	},
-	"infrastructure_prefixes" : ["02caffee", "deadbeef", "f2beef"],
-	"adv_node_stats" : [
+	"infrastructure_prefixes": [
+		"02caffee",
+		"deadbeef",
+		"f2beef"
+	],
+	"adv_node_stats": [
 		"0019995023f1",
 		"001999686828",
 		"00199968f41f",
@@ -293,7 +292,6 @@
 		"14cc205a94b2",
 		"c8d3a35c792a",
 		"e894f6b692de",
-		"10feed329750",
 		"18d6c7f9ffe7",
 		"788a20726db5",
 		"ec086b8abc64",
@@ -336,7 +334,6 @@
 		"b4fbe4752527",
 		"b4fbe47524d0",
 		"b04e26f07cd7",
-		"a42bb0ca8c80",
-		"Es werden keine Knoten mehr per Hand aufgenommen. Bitte neuere Firmware ab 4.0.3 verwenden und selbst aktivieren: https://wiki.freifunk-muensterland.de/display/FREIF/Erweiterte+Statistiken+aktivieren"
-  ]
+		"a42bb0ca8c80"
+	]
 }

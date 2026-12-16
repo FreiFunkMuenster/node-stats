@@ -339,7 +339,6 @@ def _aggregate_domain(domain: DomainStats, node_stats: NodeStats, nodeinfo: dict
             domain.sums[key].add(value)
 
     # TQ towards the selected gateway / next hop as seen in the batman neighbour table.
-    # (The Graphite script compared against the gateway before reading it, so this was always empty.)
     for iface in batadv.values():
         for neighbour_mac, link in _dict(_dict(iface).get("neighbours")).items():
             tq = _num(_dict(link).get("tq"))

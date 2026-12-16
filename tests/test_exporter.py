@@ -124,7 +124,7 @@ def test_cli_once(tmp_path, capsys):
     source = tmp_path / "raw.json"
     source.write_text(json.dumps(raw(make_node("aaaaaaaaaa01", NODE_MAC))))
     config = tmp_path / "config.json"
-    config.write_text(json.dumps({"adv_node_stats": ["aaaaaaaaaa01"], "graphite_target": {}}))
+    config.write_text(json.dumps({"adv_node_stats": ["aaaaaaaaaa01"], "unknown_key": {}}))
     assert main(["--once", "-s", str(source), "-c", str(config)]) == 0
     out = capsys.readouterr().out
     assert 'freifunk_node_advanced_stats_enabled{domain="dom1",node_id="aaaaaaaaaa01"} 1.0' in out
