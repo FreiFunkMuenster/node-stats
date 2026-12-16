@@ -1,0 +1,85 @@
+# Alerting rules for node_stats_exporter.
+# Load via `rule_files` in prometheus.yml. Adjust thresholds and the job name to your setup.
+groups:
+  - name: freifunk-node-stats
+    rules:
+      - alert: FreifunkExporterDown
+        # Adjust the job name to the scrape job of the exporter.
+        expr: up{job="freifunk-node-stats"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "node-stats exporter is not reachable"
+          description: "Prometheus cannot scrape {{ $labels.instance }}."
+
+      - alert: FreifunkExporterSourceDown
+        expr: freifunk_exporter_source_up == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Exporter cannot load the Yanic raw.json"
+          description: "{{ $labels.instance }} fails to load or parse the raw.json. See the exporter log."
+
+      - alert: FreifunkYanicDataStale
+        expr: time() - freifunk_source_updated_timestamp_seconds > 600
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Yanic raw.json is not being updated"
+          description: "The raw.json was last written {{ $value | humanizeDuration }} ago. Is Yanic running?"
+
+      - alert: FreifunkExporterNodesFailed
+        expr: freifunk_exporter_source_nodes{result="failed"} > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Exporter skips nodes it cannot process"
+          description: "{{ $value }} nodes could not be processed. The exporter log names them."
+
+      - alert: FreifunkInfrastructureNodeOffline
+        expr: freifunk_infrastructure_node_online == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Infrastructure node {{ $labels.hostname }} is offline"
+          description: "{{ $labels.hostname }} ({{ $labels.node_id }}, domain {{ $labels.domain }}) is offline in Yanic."
+
+      - alert: FreifunkGatewayLostAllNodes
+        # A gateway that served nodes within the last hour is no longer selected by any node.
+        expr: |
+          max by (domain, gateway, gateway_node_id) (max_over_time(freifunk_domain_gateway_nodes[1h] offset 15m)) > 5
+          unless on (domain, gateway)
+          freifunk_domain_gateway_nodes
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Gateway {{ $labels.gateway_node_id }} in {{ $labels.domain }} has no nodes anymore"
+          description: "No online node selects gateway {{ $labels.gateway }} ({{ $labels.gateway_node_id }}) anymore."
+
+      - alert: FreifunkDomainNodesDropped
+        expr: |
+          sum by (domain) (freifunk_domain_nodes_online)
+            < 0.7 * sum by (domain) (freifunk_domain_nodes_online offset 1h)
+          and sum by (domain) (freifunk_domain_nodes_online offset 1h) >= 20
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Many nodes went offline in {{ $labels.domain }}"
+          description: "Only {{ $value }} nodes are online in {{ $labels.domain }}, more than 30% less than an hour ago."
+
+      - alert: FreifunkNetworkNodesDropped
+        expr: |
+          sum(freifunk_domain_nodes_online) < 0.8 * sum(freifunk_domain_nodes_online offset 1h)
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Many nodes went offline network-wide"
+          description: "Only {{ $value }} nodes are online, more than 20% less than an hour ago."

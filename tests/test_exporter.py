@@ -62,6 +62,38 @@ def test_gateway_node_id_label(tmp_path):
     assert samples[("freifunk_domain_gateway_clients", labels)] == 3
 
 
+def test_info_infrastructure_and_vpn_metrics(tmp_path):
+    settings = Settings.from_config({"infrastructure_prefixes": ["f2beef"]})
+    node = make_node("aaaaaaaaaa01", NODE_MAC, advanced=True)
+    node["statistics"]["mesh_vpn"] = {"groups": {"backbone": {"peers": {"gw_a": {"established": 60}}}}}
+    gw_online = make_node("f2beef000001", GATEWAY_MAC, gateway=None)
+    gw_offline = make_node("f2beef000002", "02:00:00:00:00:02", gateway=None, online=False)
+    _, samples = scrape(tmp_path, raw(node, gw_online, gw_offline), settings)
+
+    assert samples[("freifunk_node_info", (("domain", "dom1"), ("firmware_release", "5.0.0"),
+                                           ("hostname", "aaaaaaaaaa01"), ("infrastructure", "false"),
+                                           ("model", "TP-Link TL-WR841N/ND v9"), ("node_id", "aaaaaaaaaa01")))] == 1
+    assert not any(n == "freifunk_node_info" and ("node_id", "f2beef000002") in l for n, l in samples)
+
+    assert samples[("freifunk_infrastructure_node_online",
+                    (("domain", "dom1"), ("hostname", "f2beef000001"), ("node_id", "f2beef000001")))] == 1
+    assert samples[("freifunk_infrastructure_node_online",
+                    (("domain", "dom1"), ("hostname", "f2beef000002"), ("node_id", "f2beef000002")))] == 0
+    assert samples[("freifunk_infrastructure_node_lastseen_timestamp_seconds",
+                    (("domain", "dom1"), ("node_id", "f2beef000002")))] == 1797411600.0
+    assert samples[("freifunk_domain_nodes_infrastructure_online", (("domain", "dom1"),))] == 1
+    # infrastructure gets detailed stats without opt-in, but is not reported as opted in
+    assert samples[("freifunk_node_loadavg", (("node_id", "f2beef000001"),))] == 0.25
+    assert not any(n == "freifunk_node_advanced_stats_enabled" and ("node_id", "f2beef000001") in l
+                   for n, l in samples)
+
+    assert samples[("freifunk_domain_nodes_vpn_connected", (("domain", "dom1"),))] == 1
+    assert samples[("freifunk_domain_vpn_peer_nodes",
+                    (("domain", "dom1"), ("group", "backbone"), ("peer", "gw_a")))] == 1
+    assert samples[("freifunk_node_vpn_peer_established_seconds",
+                    (("group", "backbone"), ("node_id", "aaaaaaaaaa01"), ("peer", "gw_a")))] == 60
+
+
 def test_source_failure_reports_down(tmp_path):
     registry = CollectorRegistry()
     registry.register(NodeStatsCollector(SnapshotCache(str(tmp_path / "missing.json"), Settings())))

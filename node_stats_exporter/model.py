@@ -119,6 +119,10 @@ class DomainStats:
     batadv_version: Dict[str, int] = field(default_factory=_counter)
     gateway_nodes: Dict[str, int] = field(default_factory=_counter)
     gateway_clients: Dict[str, int] = field(default_factory=_counter)
+    nodes_infrastructure_online: int = 0
+    nodes_vpn_connected: int = 0
+    # (vpn group, peer name) -> online nodes with an established connection to that peer
+    vpn_peer_nodes: Dict[Tuple[str, str], int] = field(default_factory=_counter)
     # uptime, idletime, loadavg, gateway_uplink_tq, gateway_nexthop_tq
     sums: Dict[str, SumCount] = field(default_factory=lambda: defaultdict(SumCount))
 
@@ -133,12 +137,25 @@ class Link:
 
 
 @dataclass
+class VpnPeer:
+    group: str  # nested groups joined with "/"
+    peer: str
+    established: float  # seconds since the connection was established
+
+
+@dataclass
 class NodeStats:
     node_id: str
     domain: str
-    advanced: bool = False
+    online: bool = True
+    infrastructure: bool = False
+    advanced: bool = False  # opted in to advanced statistics
+    hostname: str = ""
+    model: str = ""
+    firmware_release: str = ""
+    lastseen: Optional[float] = None
     clients: Dict[str, float] = field(default_factory=dict)
-    # advanced (opt-in) statistics
+    # detailed statistics (advanced opt-in or infrastructure)
     rootfs_usage: Optional[float] = None
     uptime: Optional[float] = None
     idletime: Optional[float] = None
@@ -148,6 +165,12 @@ class NodeStats:
     traffic: Dict[str, Dict[str, float]] = field(default_factory=dict)
     links: List[Link] = field(default_factory=list)
     unknown_neighbours: Dict[str, int] = field(default_factory=dict)
+    vpn_peers: List[VpnPeer] = field(default_factory=list)
+
+    @property
+    def detailed(self) -> bool:
+        """Detailed statistics are exported for opted-in nodes and for infrastructure."""
+        return self.online and (self.advanced or self.infrastructure)
 
 
 @dataclass
@@ -251,9 +274,20 @@ def _process_node(node_id: str, node: dict, snapshot: Snapshot,
     # Build into fresh objects first so a failure does not leave half-counted data.
     domain = DomainStats()
     domain.nodes_all = 1
-    node_stats = NodeStats(node_id=node_id, domain=domain_name)
+    lastseen = parse_yanic_time(node.get("lastseen"))
+    node_stats = NodeStats(
+        node_id=node_id,
+        domain=domain_name,
+        online=online,
+        infrastructure=is_infrastructure,
+        hostname=_str(nodeinfo.get("hostname")) or "",
+        model=_str(_dict(nodeinfo.get("hardware")).get("model")) or "",
+        firmware_release=_str(_dict(_dict(nodeinfo.get("software")).get("firmware")).get("release")) or "",
+        lastseen=lastseen.timestamp() if lastseen else None,
+    )
     gateway_node_ids: Dict[str, str] = {}
-    emit_node = False
+    # Infrastructure is always exported (also offline, for alerting); other nodes only while online.
+    emit_node = is_infrastructure
 
     if online:
         gateway = _str(stats.get("gateway"))
@@ -261,18 +295,25 @@ def _process_node(node_id: str, node: dict, snapshot: Snapshot,
         gateway_id = mac_id(gateway) if gateway else None
         nexthop_id = mac_id(nexthop) if nexthop else None
         batadv = _dict(_dict(node.get("neighbours")).get("batadv"))
+        vpn_peers = parse_vpn_peers(stats.get("mesh_vpn"))
 
-        if not is_infrastructure:
+        if is_infrastructure:
+            domain.nodes_infrastructure_online = 1
+        else:
             emit_node = True
             _aggregate_domain(domain, node_stats, nodeinfo, stats, batadv, gateway_id, nexthop_id)
             if gateway_id:
                 gateway_node = interfaces.get(gateway)
                 gateway_node_ids[gateway_id] = gateway_node[0] if gateway_node else ""
+            if vpn_peers:
+                domain.nodes_vpn_connected = 1
+                for peer in vpn_peers:
+                    domain.vpn_peer_nodes[(peer.group, peer.peer)] += 1
 
-        if _is_advanced(node_id, node, settings):
-            emit_node = True
-            node_stats.advanced = True
+        node_stats.advanced = _is_advanced(node_id, node, settings)
+        if node_stats.detailed:
             _collect_advanced(node_stats, stats, batadv, interfaces, gateway_id, nexthop_id)
+            node_stats.vpn_peers = vpn_peers
 
     _merge_domain(snapshot.domains[domain_name], domain)
     snapshot.gateway_node_ids.update(gateway_node_ids)
@@ -407,12 +448,40 @@ def _collect_advanced(node_stats: NodeStats, stats: dict, batadv: dict, interfac
         node_stats.unknown_neighbours[interface_label] = unknown
 
 
+MAX_VPN_GROUP_DEPTH = 8
+
+
+def parse_vpn_peers(mesh_vpn: Any) -> List[VpnPeer]:
+    """Established peers from ``statistics.mesh_vpn`` (fastd/wireguard groups, possibly nested).
+
+    Peers that are not connected are ``null`` in respondd and are left out.
+    """
+    peers: List[VpnPeer] = []
+
+    def walk(groups: Any, path: str, depth: int) -> None:
+        if depth > MAX_VPN_GROUP_DEPTH:
+            return
+        for name, group in _dict(groups).items():
+            group_path = f"{path}/{name}" if path else name
+            group = _dict(group)
+            for peer, link in _dict(group.get("peers")).items():
+                established = _num(_dict(link).get("established"))
+                if established is not None:
+                    peers.append(VpnPeer(group_path, peer, established))
+            walk(group.get("groups"), group_path, depth + 1)
+
+    walk(_dict(mesh_vpn).get("groups"), "", 0)
+    return peers
+
+
 def _merge_domain(target: DomainStats, source: DomainStats) -> None:
     for name in ("nodes_all", "nodes_online", "nodes_with_location", "nodes_with_contact",
-                 "nodes_with_uplink", "nodes_mesh_only", "autoupdater_enabled"):
+                 "nodes_with_uplink", "nodes_mesh_only", "autoupdater_enabled",
+                 "nodes_infrastructure_online", "nodes_vpn_connected"):
         setattr(target, name, getattr(target, name) + getattr(source, name))
     for name in ("clients", "firmware_release", "firmware_base", "autoupdater_branch",
-                 "hardware_model", "batadv_version", "gateway_nodes", "gateway_clients"):
+                 "hardware_model", "batadv_version", "gateway_nodes", "gateway_clients",
+                 "vpn_peer_nodes"):
         target_map = getattr(target, name)
         for key, value in getattr(source, name).items():
             target_map[key] += value

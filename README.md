@@ -90,6 +90,26 @@ Differences to the Graphite script:
 - A broken node is skipped (`freifunk_exporter_source_nodes{result="failed"}`) instead of
   aborting the whole run.
 
-Useful for alerting: `freifunk_exporter_source_up` and `time() - freifunk_source_updated_timestamp_seconds`.
+Additional metrics:
+
+- `freifunk_node_info{node_id, hostname, domain, model, firmware_release, infrastructure}` (always 1)
+  for every online node, to show hostnames in Grafana or filter by model / firmware.
+- Infrastructure nodes (gateways, servers) are exported even while offline:
+  `freifunk_infrastructure_node_online` and `freifunk_infrastructure_node_lastseen_timestamp_seconds`.
+  While online they also get the detailed statistics (load, memory, traffic, links) without opt-in.
+  `freifunk_domain_nodes_infrastructure_online` counts them per domain.
+- Mesh VPN (`statistics.mesh_vpn`): `freifunk_domain_nodes_vpn_connected`,
+  `freifunk_domain_vpn_peer_nodes{group, peer}` and, for opted-in nodes,
+  `freifunk_node_vpn_peer_established_seconds`.
+
+### Dashboards and alerts
+
+- `contrib/grafana/freifunk-overview.json`: network overview (domains, firmware, models,
+  gateways, VPN, infrastructure). `contrib/grafana/freifunk-node.json`: a single node, selectable
+  by hostname. Import them in Grafana (Dashboards → New → Import) and choose the Prometheus
+  data source.
+- `contrib/prometheus/alerts.yml`: alerting rules (exporter/Yanic down or stale, infrastructure
+  node offline, gateway without nodes, large drops of online nodes). Add it to `rule_files` and
+  adjust the job name in `FreifunkExporterDown`.
 
 Run the tests with `pip install -r requirements-dev.txt && python -m pytest`.

@@ -1,6 +1,6 @@
 import pytest
 
-from node_stats_exporter.model import Settings, build_snapshot, parse_flag, parse_yanic_time
+from node_stats_exporter.model import Settings, build_snapshot, parse_flag, parse_vpn_peers, parse_yanic_time
 
 from .helpers import GATEWAY_MAC, batadv, make_node, raw
 
@@ -116,7 +116,64 @@ def test_infrastructure_prefixes_from_config():
     assert domain.nodes_all == 2
     assert domain.nodes_online == 1
     assert domain.hardware_model["TP-Link TL-WR841N/ND v9"] == 1
-    assert "f2beef000102" not in snapshot.nodes
+    assert domain.nodes_infrastructure_online == 1
+    gateway = snapshot.nodes["f2beef000102"]
+    assert gateway.infrastructure and gateway.detailed and not gateway.advanced
+    assert gateway.clients == {}
+    assert gateway.loadavg == 0.25 and gateway.memory["total"] == 60000
+
+
+def test_offline_infrastructure_is_kept_for_alerting():
+    settings = Settings.from_config({"infrastructure_prefixes": ["f2beef"]})
+    gateway_vm = make_node("f2beef000102", "f2:be:ef:00:01:02", online=False)
+    offline_node = make_node("aaaaaaaaaa01", NODE_MAC, online=False, advanced=True)
+    snapshot = build_snapshot(raw(gateway_vm, offline_node), settings)
+    gateway = snapshot.nodes["f2beef000102"]
+    assert not gateway.online and not gateway.detailed
+    assert gateway.lastseen == 1797411600.0
+    assert gateway.memory == {}
+    assert "aaaaaaaaaa01" not in snapshot.nodes
+    assert snapshot.domains["dom1"].nodes_infrastructure_online == 0
+
+
+def test_node_info_fields():
+    snapshot = build_snapshot(raw(make_node("aaaaaaaaaa01", NODE_MAC)), Settings())
+    node = snapshot.nodes["aaaaaaaaaa01"]
+    assert (node.hostname, node.model, node.firmware_release) == \
+        ("aaaaaaaaaa01", "TP-Link TL-WR841N/ND v9", "5.0.0")
+
+
+MESH_VPN = {"groups": {"backbone": {
+    "peers": {"gw_a": {"established": 1242298.65}, "gw_b": None, "gw_c": {"established": "x"}},
+    "groups": {"inner": {"peers": {"gw_x": {"established": 5}}, "groups": None}},
+}}}
+
+
+def test_parse_vpn_peers():
+    assert [(p.group, p.peer, p.established) for p in parse_vpn_peers(MESH_VPN)] == \
+        [("backbone", "gw_a", 1242298.65), ("backbone/inner", "gw_x", 5)]
+    assert parse_vpn_peers(None) == []
+    assert parse_vpn_peers({"groups": {"g": {"peers": None, "groups": "nonsense"}}}) == []
+
+
+def test_parse_vpn_peers_depth_limit():
+    deep = {"peers": {"p": {"established": 1}}}
+    for _ in range(50):
+        deep = {"peers": None, "groups": {"g": deep}}
+    assert parse_vpn_peers({"groups": {"g": deep}}) == []
+
+
+def test_vpn_aggregation():
+    connected = make_node("aaaaaaaaaa01", NODE_MAC, advanced=True)
+    connected["statistics"]["mesh_vpn"] = MESH_VPN
+    mesh_only = make_node("aaaaaaaaaa02", "aa:aa:aa:aa:aa:02")
+    mesh_only["statistics"]["mesh_vpn"] = {"groups": {"backbone": {"peers": {"gw_a": None}, "groups": None}}}
+    snapshot = build_snapshot(raw(connected, mesh_only), Settings())
+    domain = snapshot.domains["dom1"]
+    assert domain.nodes_vpn_connected == 1
+    assert dict(domain.vpn_peer_nodes) == {("backbone", "gw_a"): 1, ("backbone/inner", "gw_x"): 1}
+    assert [p.peer for p in snapshot.nodes["aaaaaaaaaa01"].vpn_peers] == ["gw_a", "gw_x"]
+    assert snapshot.nodes["aaaaaaaaaa02"].vpn_peers == []  # not opted in
 
 
 def test_values_omitted_by_yanic_count_as_zero():

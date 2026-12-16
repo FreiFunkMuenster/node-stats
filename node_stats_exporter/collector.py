@@ -67,6 +67,9 @@ def _domain_metrics(snapshot) -> Iterator[Metric]:
         "nodes_with_uplink": ("nodes_with_uplink", "Online nodes whose gateway is their next hop."),
         "nodes_mesh_only": ("nodes_mesh_only", "Online nodes reaching their gateway via other nodes."),
         "nodes_autoupdater_enabled": ("autoupdater_enabled", "Online nodes with enabled autoupdater."),
+        "nodes_infrastructure_online": ("nodes_infrastructure_online",
+                                        "Online infrastructure nodes (gateways, servers)."),
+        "nodes_vpn_connected": ("nodes_vpn_connected", "Online nodes with at least one established mesh VPN peer."),
     }
     for metric, (attr, doc) in simple.items():
         family = GaugeMetricFamily(f"{PREFIX}_domain_{metric}", doc, labels=["domain"])
@@ -89,6 +92,14 @@ def _domain_metrics(snapshot) -> Iterator[Metric]:
             for key, value in sorted(getattr(domain, attr).items()):
                 family.add_metric([name, key], value)
         yield family
+
+    vpn = GaugeMetricFamily(f"{PREFIX}_domain_vpn_peer_nodes",
+                            "Online nodes with an established mesh VPN connection to the peer.",
+                            labels=["domain", "group", "peer"])
+    for name, domain in domains:
+        for (group, peer), value in sorted(domain.vpn_peer_nodes.items()):
+            vpn.add_metric([name, group, peer], value)
+    yield vpn
 
     gateway_doc = (" gateway = batman-adv MAC without colons, gateway_node_id = node ID of that gateway "
                    "(empty if unknown).")
@@ -123,7 +134,16 @@ def _domain_metrics(snapshot) -> Iterator[Metric]:
 
 def _node_metrics(snapshot) -> Iterator[Metric]:
     nodes = sorted(snapshot.nodes.values(), key=lambda n: n.node_id)
-    advanced = [n for n in nodes if n.advanced]
+    online = [n for n in nodes if n.online]
+    # opted-in nodes and infrastructure; called "advanced" below for brevity
+    advanced = [n for n in nodes if n.detailed]
+
+    info = GaugeMetricFamily(f"{PREFIX}_node_info", "Static information about online nodes (always 1).",
+                             labels=["node_id", "hostname", "domain", "model", "firmware_release", "infrastructure"])
+    for node in online:
+        info.add_metric([node.node_id, node.hostname, node.domain, node.model, node.firmware_release,
+                         "true" if node.infrastructure else "false"], 1)
+    yield info
 
     clients = GaugeMetricFamily(f"{PREFIX}_node_clients", "Clients per online node by type (without 'wifi' = wifi24 + wifi5).",
                                 labels=["node_id", "domain", "type"])
@@ -132,13 +152,37 @@ def _node_metrics(snapshot) -> Iterator[Metric]:
             clients.add_metric([node.node_id, node.domain, client_type], value)
     yield clients
 
-    # ---- advanced statistics (opt-in) ----
+    # ---- infrastructure (online and offline, for alerting) ----
+    infrastructure = [n for n in nodes if n.infrastructure]
+    infra_online = GaugeMetricFamily(f"{PREFIX}_infrastructure_node_online",
+                                     "1 if the infrastructure node (gateway, server) is online in Yanic, else 0.",
+                                     labels=["node_id", "hostname", "domain"])
+    infra_lastseen = GaugeMetricFamily(f"{PREFIX}_infrastructure_node_lastseen_timestamp_seconds",
+                                       "When Yanic last received data from the infrastructure node.",
+                                       labels=["node_id", "domain"])
+    for node in infrastructure:
+        infra_online.add_metric([node.node_id, node.hostname, node.domain], 1 if node.online else 0)
+        if node.lastseen is not None:
+            infra_lastseen.add_metric([node.node_id, node.domain], node.lastseen)
+    yield infra_online
+    yield infra_lastseen
+
+    # ---- detailed statistics (advanced opt-in or infrastructure) ----
     enabled = GaugeMetricFamily(f"{PREFIX}_node_advanced_stats_enabled",
                                 "1 for online nodes that opted in to advanced statistics.",
                                 labels=["node_id", "domain"])
-    for node in advanced:
-        enabled.add_metric([node.node_id, node.domain], 1)
+    for node in online:
+        if node.advanced:
+            enabled.add_metric([node.node_id, node.domain], 1)
     yield enabled
+
+    vpn = GaugeMetricFamily(f"{PREFIX}_node_vpn_peer_established_seconds",
+                            "Seconds since the mesh VPN connection to the peer was established.",
+                            labels=["node_id", "group", "peer"])
+    for node in advanced:
+        for peer in node.vpn_peers:
+            vpn.add_metric([node.node_id, peer.group, peer.peer], peer.established)
+    yield vpn
 
     scalars = {
         "rootfs_usage_ratio": ("rootfs_usage", "Root filesystem usage (0-1)."),
